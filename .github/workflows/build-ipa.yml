@@ -1,0 +1,637 @@
+name: Build IslandSpoof IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Project Files
+        run: |
+          mkdir -p build_src/Sources/Shared build_src/Sources/Widget build_src/Sources/App
+
+          cat << 'EOF' > build_src/project.yml
+          name: IslandSpoof
+          options:
+            bundleIdPrefix: com.islandspoof
+            deploymentTarget:
+              iOS: "16.2"
+          settings:
+            base:
+              SWIFT_VERSION: "5.9"
+              MARKETING_VERSION: "1.0"
+              CURRENT_PROJECT_VERSION: "1"
+              CODE_SIGNING_ALLOWED: "NO"
+              CODE_SIGNING_REQUIRED: "NO"
+
+          targets:
+            IslandSpoof:
+              type: application
+              platform: iOS
+              sources:
+                - path: Sources/App
+                - path: Sources/Shared
+              info:
+                path: App-Info.plist
+                properties:
+                  CFBundleDisplayName: IslandSpoof
+                  UILaunchScreen: {}
+                  NSSupportsLiveActivities: true
+                  NSSupportsLiveActivitiesFrequentUpdates: true
+                  UISupportedInterfaceOrientations:
+                    - UIInterfaceOrientationPortrait
+              dependencies:
+                - target: IslandSpoofWidget
+                  embed: true
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.islandspoof.app
+
+            IslandSpoofWidget:
+              type: app-extension
+              platform: iOS
+              sources:
+                - path: Sources/Widget
+                - path: Sources/Shared
+              info:
+                path: Widget-Info.plist
+                properties:
+                  CFBundleDisplayName: IslandSpoofWidget
+                  NSExtension:
+                    NSExtensionPointIdentifier: com.apple.widgetkit-extension
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.islandspoof.app.widget
+                  SKIP_INSTALL: "YES"
+                  APPLICATION_EXTENSION_API_ONLY: "YES"
+          EOF
+
+          cat << 'EOF' > build_src/Sources/Shared/IslandAttributes.swift
+          import ActivityKit
+          import SwiftUI
+
+          enum IslandTint: String, Codable, Hashable, CaseIterable, Identifiable {
+              case mono, green, red, blue, orange, purple
+              var id: String { rawValue }
+              var color: Color {
+                  switch self {
+                  case .mono: return .white
+                  case .green: return Color(red: 0.20, green: 0.84, blue: 0.45)
+                  case .red: return Color(red: 1.0, green: 0.27, blue: 0.23)
+                  case .blue: return Color(red: 0.25, green: 0.62, blue: 1.0)
+                  case .orange: return Color(red: 1.0, green: 0.62, blue: 0.04)
+                  case .purple: return Color(red: 0.75, green: 0.35, blue: 0.95)
+                  }
+              }
+          }
+
+          struct IslandAttributes: ActivityAttributes {
+              public struct ContentState: Codable, Hashable {
+                  var title: String
+                  var subtitle: String
+                  var compactTrailing: String
+                  var iconName: String
+                  var tint: IslandTint
+                  var useLiveTimer: Bool
+                  var timerStartDate: Date
+                  var showProgress: Bool
+                  var progress: Double
+              }
+              var sessionTag: String
+          }
+          EOF
+
+          cat << 'EOF' > build_src/Sources/Widget/IslandWidget.swift
+          import ActivityKit
+          import SwiftUI
+          import WidgetKit
+
+          @main
+          struct IslandSpoofWidgetBundle: WidgetBundle {
+              var body: some Widget {
+                  IslandSpoofLiveActivity()
+              }
+          }
+
+          struct IslandSpoofLiveActivity: Widget {
+              var body: some WidgetConfiguration {
+                  ActivityConfiguration(for: IslandAttributes.self) { context in
+                      lockScreenBanner(state: context.state)
+                          .activityBackgroundTint(Color.black.opacity(0.92))
+                          .activitySystemActionForegroundColor(.white)
+                  } dynamicIsland: { context in
+                      let state = context.state
+                      return DynamicIsland {
+                          DynamicIslandExpandedRegion(.leading) {
+                              HStack(spacing: 8) {
+                                  Image(systemName: state.iconName)
+                                      .font(.system(size: 16, weight: .semibold))
+                                      .foregroundColor(state.tint.color)
+                                      .frame(width: 30, height: 30)
+                                      .background(state.tint.color.opacity(0.16))
+                                      .clipShape(Circle())
+                                  VStack(alignment: .leading, spacing: 2) {
+                                      Text(state.title)
+                                          .font(.system(size: 14, weight: .semibold))
+                                          .foregroundColor(.white)
+                                          .lineLimit(1)
+                                      if !state.subtitle.isEmpty {
+                                          Text(state.subtitle)
+                                              .font(.system(size: 11))
+                                              .foregroundColor(.gray)
+                                              .lineLimit(1)
+                                      }
+                                  }
+                              }
+                              .padding(.leading, 4)
+                          }
+                          DynamicIslandExpandedRegion(.trailing) {
+                              Group {
+                                  if state.useLiveTimer {
+                                      Text(state.timerStartDate, style: .timer)
+                                          .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                          .monospacedDigit()
+                                          .foregroundColor(state.tint.color)
+                                          .multilineTextAlignment(.trailing)
+                                          .frame(maxWidth: 68, alignment: .trailing)
+                                  } else if !state.compactTrailing.isEmpty {
+                                      Text(state.compactTrailing)
+                                          .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                          .foregroundColor(state.tint.color)
+                                          .lineLimit(1)
+                                  }
+                              }
+                              .padding(.trailing, 4)
+                          }
+                          DynamicIslandExpandedRegion(.bottom) {
+                              if state.showProgress {
+                                  VStack(spacing: 6) {
+                                      ProgressView(value: min(max(state.progress, 0), 1))
+                                          .tint(state.tint.color)
+                                      HStack {
+                                          Text(state.subtitle.isEmpty ? "Đang xử lý" : state.subtitle)
+                                              .font(.system(size: 11))
+                                              .foregroundColor(.gray)
+                                              .lineLimit(1)
+                                          Spacer()
+                                          Text("\(Int(state.progress * 100))%")
+                                              .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                              .foregroundColor(.white)
+                                      }
+                                  }
+                                  .padding(.horizontal, 6)
+                                  .padding(.top, 4)
+                              }
+                          }
+                      } compactLeading: {
+                          Image(systemName: state.iconName)
+                              .font(.system(size: 13, weight: .semibold))
+                              .foregroundColor(state.tint.color)
+                              .padding(.leading, 2)
+                      } compactTrailing: {
+                          if state.useLiveTimer {
+                              Text(state.timerStartDate, style: .timer)
+                                  .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                  .monospacedDigit()
+                                  .foregroundColor(state.tint.color)
+                                  .frame(maxWidth: 46, alignment: .trailing)
+                          } else {
+                              Text(state.compactTrailing.isEmpty ? state.title : state.compactTrailing)
+                                  .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                  .foregroundColor(state.tint.color)
+                                  .lineLimit(1)
+                                  .frame(maxWidth: 56, alignment: .trailing)
+                          }
+                      } minimal: {
+                          Image(systemName: state.iconName)
+                              .font(.system(size: 12, weight: .semibold))
+                              .foregroundColor(state.tint.color)
+                      }
+                      .keylineTint(state.tint.color.opacity(0.45))
+                  }
+              }
+
+              private func lockScreenBanner(state: IslandAttributes.ContentState) -> some View {
+                  VStack(alignment: .leading, spacing: 10) {
+                      HStack(spacing: 10) {
+                          Image(systemName: state.iconName)
+                              .font(.system(size: 16, weight: .semibold))
+                              .foregroundColor(state.tint.color)
+                              .frame(width: 34, height: 34)
+                              .background(state.tint.color.opacity(0.16))
+                              .clipShape(Circle())
+                          VStack(alignment: .leading, spacing: 2) {
+                              Text(state.title)
+                                  .font(.system(size: 15, weight: .semibold))
+                                  .foregroundColor(.white)
+                                  .lineLimit(1)
+                              if !state.subtitle.isEmpty {
+                                  Text(state.subtitle)
+                                      .font(.system(size: 12))
+                                      .foregroundColor(.gray)
+                                      .lineLimit(1)
+                              }
+                          }
+                          Spacer()
+                          if state.useLiveTimer {
+                              Text(state.timerStartDate, style: .timer)
+                                  .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                  .monospacedDigit()
+                                  .foregroundColor(state.tint.color)
+                                  .frame(maxWidth: 68, alignment: .trailing)
+                          } else if !state.compactTrailing.isEmpty {
+                              Text(state.compactTrailing)
+                                  .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                  .foregroundColor(state.tint.color)
+                          }
+                      }
+                      if state.showProgress {
+                          ProgressView(value: min(max(state.progress, 0), 1))
+                              .tint(state.tint.color)
+                      }
+                  }
+                  .padding(14)
+              }
+          }
+          EOF
+
+          cat << 'EOF' > build_src/Sources/App/IslandSpoofApp.swift
+          import ActivityKit
+          import SwiftUI
+          import UIKit
+
+          @main
+          struct IslandSpoofApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      ContentView()
+                          .preferredColorScheme(.dark)
+                  }
+              }
+          }
+
+          struct IslandPreset: Identifiable {
+              let id = UUID()
+              let name: String
+              let title: String
+              let subtitle: String
+              let compactTrailing: String
+              let iconName: String
+              let tint: IslandTint
+              let useLiveTimer: Bool
+              let showProgress: Bool
+              let progress: Double
+          }
+
+          @MainActor
+          final class IslandController: ObservableObject {
+              @Published var title: String = "Đang gọi"
+              @Published var subtitle: String = "Di động • HD"
+              @Published var compactTrailing: String = "LIVE"
+              @Published var iconName: String = "phone.fill"
+              @Published var tint: IslandTint = .green
+              @Published var useLiveTimer: Bool = true
+              @Published var showProgress: Bool = false
+              @Published var progress: Double = 0.65
+              @Published var isActive: Bool = false
+              @Published var statusNote: String = "Chưa kích hoạt"
+
+              private var currentActivity: Activity<IslandAttributes>?
+
+              let presets: [IslandPreset] = [
+                  IslandPreset(name: "Cuộc gọi", title: "Đang gọi", subtitle: "Di động • HD", compactTrailing: "", iconName: "phone.fill", tint: .green, useLiveTimer: true, showProgress: false, progress: 0),
+                  IslandPreset(name: "Ghi âm", title: "Đang ghi âm", subtitle: "Âm thanh hệ thống", compactTrailing: "REC", iconName: "waveform", tint: .red, useLiveTimer: true, showProgress: false, progress: 0),
+                  IslandPreset(name: "Tải xuống", title: "AirDrop", subtitle: "Đang nhận tệp...", compactTrailing: "72%", iconName: "arrow.down.circle.fill", tint: .blue, useLiveTimer: false, showProgress: true, progress: 0.72),
+                  IslandPreset(name: "Sạc nhanh", title: "Đang sạc", subtitle: "Tối ưu hóa pin", compactTrailing: "98%", iconName: "bolt.fill", tint: .green, useLiveTimer: false, showProgress: true, progress: 0.98),
+                  IslandPreset(name: "Chỉ đường", title: "Rẽ phải 200m", subtitle: "Apple Park Way", compactTrailing: "200m", iconName: "arrow.turn.up.right", tint: .mono, useLiveTimer: false, showProgress: false, progress: 0),
+                  IslandPreset(name: "Phát nhạc", title: "Midnight City", subtitle: "M83 • Lossless", compactTrailing: "3:14", iconName: "music.note", tint: .purple, useLiveTimer: false, showProgress: true, progress: 0.45)
+              ]
+
+              let quickIcons = [
+                  "phone.fill", "waveform", "bolt.fill", "arrow.down.circle.fill",
+                  "location.fill", "music.note", "lock.shield.fill", "wifi",
+                  "airplane", "eye.fill", "gamecontroller.fill", "sparkles"
+              ]
+
+              init() {
+                  if let existing = Activity<IslandAttributes>.activities.first {
+                      currentActivity = existing
+                      isActive = true
+                      let s = existing.content.state
+                      title = s.title
+                      subtitle = s.subtitle
+                      compactTrailing = s.compactTrailing
+                      iconName = s.iconName
+                      tint = s.tint
+                      useLiveTimer = s.useLiveTimer
+                      showProgress = s.showProgress
+                      progress = s.progress
+                      statusNote = "Đang chạy trên Dynamic Island"
+                  }
+              }
+
+              func applyPreset(_ preset: IslandPreset) {
+                  title = preset.title
+                  subtitle = preset.subtitle
+                  compactTrailing = preset.compactTrailing
+                  iconName = preset.iconName
+                  tint = preset.tint
+                  useLiveTimer = preset.useLiveTimer
+                  showProgress = preset.showProgress
+                  progress = preset.progress
+                  if isActive {
+                      Task { await update() }
+                  }
+              }
+
+              func startOrUpdate() {
+                  Task {
+                      if isActive { await update() } else { await start() }
+                  }
+              }
+
+              func start() async {
+                  guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+                      statusNote = "Hãy bật Live Activities trong Cài đặt iOS"
+                      return
+                  }
+                  await stopAll()
+                  let attributes = IslandAttributes(sessionTag: UUID().uuidString)
+                  let content = ActivityContent(state: buildState(), staleDate: nil)
+                  do {
+                      currentActivity = try Activity<IslandAttributes>.request(attributes: attributes, content: content, pushType: nil)
+                      isActive = true
+                      statusNote = "Đã bật trên Dynamic Island"
+                  } catch {
+                      isActive = false
+                      statusNote = "Lỗi: \(error.localizedDescription)"
+                  }
+              }
+
+              func update() async {
+                  guard let activity = currentActivity ?? Activity<IslandAttributes>.activities.first else {
+                      await start()
+                      return
+                  }
+                  let content = ActivityContent(state: buildState(), staleDate: nil)
+                  await activity.update(content)
+                  statusNote = "Đã cập nhật tức thì"
+              }
+
+              func stopAll() async {
+                  let emptyContent: ActivityContent<IslandAttributes.ContentState>? = nil
+                  for activity in Activity<IslandAttributes>.activities {
+                      await activity.end(emptyContent, dismissalPolicy: .immediate)
+                  }
+                  currentActivity = nil
+                  isActive = false
+                  statusNote = "Đã tắt Dynamic Island"
+              }
+
+              private func buildState() -> IslandAttributes.ContentState {
+                  let trailing = showProgress && !useLiveTimer && compactTrailing.isEmpty ? "\(Int(progress * 100))%" : compactTrailing
+                  return IslandAttributes.ContentState(
+                      title: title.isEmpty ? "Trạng thái" : title,
+                      subtitle: subtitle,
+                      compactTrailing: trailing,
+                      iconName: iconName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "sparkles" : iconName,
+                      tint: tint,
+                      useLiveTimer: useLiveTimer,
+                      timerStartDate: Date(),
+                      showProgress: showProgress,
+                      progress: progress
+                  )
+              }
+          }
+
+          struct ContentView: View {
+              @StateObject private var controller = IslandController()
+
+              var body: some View {
+                  ZStack {
+                      Color.black.ignoresSafeArea()
+                      ScrollView(showsIndicators: false) {
+                          VStack(spacing: 16) {
+                              HStack {
+                                  Text("ISLANDSPOOF")
+                                      .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                      .tracking(2)
+                                      .foregroundColor(.white)
+                                  Spacer()
+                                  Text(controller.isActive ? "ACTIVE" : "IDLE")
+                                      .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                      .foregroundColor(controller.isActive ? .black : .gray)
+                                      .padding(.horizontal, 10)
+                                      .padding(.vertical, 5)
+                                      .background(controller.isActive ? Color.white : Color(white: 0.09))
+                                      .cornerRadius(8)
+                              }
+
+                              VStack(spacing: 12) {
+                                  HStack {
+                                      Image(systemName: controller.iconName)
+                                          .font(.system(size: 13, weight: .semibold))
+                                          .foregroundColor(controller.tint.color)
+                                      Spacer()
+                                      Text(controller.useLiveTimer ? "00:12" : (controller.compactTrailing.isEmpty ? controller.title : controller.compactTrailing))
+                                          .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                          .foregroundColor(controller.tint.color)
+                                          .lineLimit(1)
+                                  }
+                                  .padding(.horizontal, 16)
+                                  .frame(width: 210, height: 36)
+                                  .background(Color(white: 0.04))
+                                  .overlay(Capsule().stroke(controller.tint.color.opacity(0.35), lineWidth: 1))
+                                  .clipShape(Capsule())
+
+                                  Text(controller.statusNote)
+                                      .font(.system(size: 12))
+                                      .foregroundColor(.gray)
+                                      .multilineTextAlignment(.center)
+                              }
+                              .frame(maxWidth: .infinity)
+                              .padding(.vertical, 18)
+                              .background(Color(white: 0.07))
+                              .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(white: 0.16), lineWidth: 1))
+                              .cornerRadius(16)
+
+                              HStack(spacing: 10) {
+                                  Button {
+                                      haptic(.medium)
+                                      controller.startOrUpdate()
+                                  } label: {
+                                      Text(controller.isActive ? "CẬP NHẬT TỨC THÌ" : "BẬT DYNAMIC ISLAND")
+                                          .font(.system(size: 13, weight: .bold))
+                                          .foregroundColor(.black)
+                                          .frame(maxWidth: .infinity)
+                                          .padding(.vertical, 14)
+                                          .background(Color.white)
+                                          .cornerRadius(12)
+                                  }
+
+                                  if controller.isActive {
+                                      Button {
+                                          haptic(.light)
+                                          Task { await controller.stopAll() }
+                                      } label: {
+                                          Text("TẮT")
+                                              .font(.system(size: 13, weight: .bold))
+                                              .foregroundColor(.white)
+                                              .padding(.horizontal, 20)
+                                              .padding(.vertical, 14)
+                                              .background(Color(white: 0.12))
+                                              .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(white: 0.22), lineWidth: 1))
+                                              .cornerRadius(12)
+                                      }
+                                  }
+                              }
+
+                              VStack(alignment: .leading, spacing: 10) {
+                                  Text("MẪU NHANH")
+                                      .font(.system(size: 11, weight: .semibold))
+                                      .tracking(1.2)
+                                      .foregroundColor(.gray)
+                                  LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                                      ForEach(controller.presets) { preset in
+                                          Button {
+                                              haptic(.light)
+                                              withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                                                  controller.applyPreset(preset)
+                                              }
+                                          } label: {
+                                              VStack(spacing: 6) {
+                                                  Image(systemName: preset.iconName)
+                                                      .font(.system(size: 17))
+                                                      .foregroundColor(preset.tint.color)
+                                                  Text(preset.name)
+                                                      .font(.system(size: 12, weight: .medium))
+                                                      .foregroundColor(.white)
+                                                      .lineLimit(1)
+                                              }
+                                              .frame(maxWidth: .infinity)
+                                              .padding(.vertical, 12)
+                                              .background(Color(white: 0.07))
+                                              .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(white: 0.16), lineWidth: 1))
+                                              .cornerRadius(12)
+                                          }
+                                      }
+                                  }
+                              }
+
+                              VStack(alignment: .leading, spacing: 14) {
+                                  Text("TÙY CHỈNH NỘI DUNG")
+                                      .font(.system(size: 11, weight: .semibold))
+                                      .tracking(1.2)
+                                      .foregroundColor(.gray)
+                                  VStack(spacing: 10) {
+                                      minimalTextField("Tiêu đề (khi mở rộng)", text: $controller.title)
+                                      minimalTextField("Phụ đề", text: $controller.subtitle)
+                                      minimalTextField("Chữ góc phải khi thu gọn", text: $controller.compactTrailing)
+                                      minimalTextField("Tên SF Symbol", text: $controller.iconName)
+                                  }
+                                  ScrollView(.horizontal, showsIndicators: false) {
+                                      HStack(spacing: 8) {
+                                          ForEach(controller.quickIcons, id: \.self) { symbol in
+                                              let selected = controller.iconName == symbol
+                                              Button {
+                                                  haptic(.light)
+                                                  controller.iconName = symbol
+                                              } label: {
+                                                  Image(systemName: symbol)
+                                                      .font(.system(size: 15))
+                                                      .foregroundColor(selected ? .black : .white)
+                                                      .frame(width: 38, height: 38)
+                                                      .background(selected ? Color.white : Color(white: 0.09))
+                                                      .cornerRadius(10)
+                                              }
+                                          }
+                                      }
+                                  }
+                                  HStack(spacing: 8) {
+                                      ForEach(IslandTint.allCases) { item in
+                                          let selected = controller.tint == item
+                                          Button {
+                                              haptic(.light)
+                                              controller.tint = item
+                                          } label: {
+                                              Circle()
+                                                  .fill(item.color)
+                                                  .frame(width: 24, height: 24)
+                                                  .overlay(Circle().stroke(Color.white, lineWidth: selected ? 2.5 : 0).padding(-3))
+                                          }
+                                      }
+                                      Spacer()
+                                  }
+                                  Toggle("Đếm giờ chạy thật (Live Timer)", isOn: $controller.useLiveTimer)
+                                      .tint(.white)
+                                      .font(.system(size: 14))
+                                  Toggle("Hiện thanh tiến trình", isOn: $controller.showProgress)
+                                      .tint(.white)
+                                      .font(.system(size: 14))
+                                  if controller.showProgress {
+                                      VStack(alignment: .leading, spacing: 4) {
+                                          Text("Tiến trình: \(Int(controller.progress * 100))%")
+                                              .font(.system(size: 12, design: .monospaced))
+                                              .foregroundColor(.gray)
+                                          Slider(value: $controller.progress, in: 0...1)
+                                              .tint(controller.tint.color)
+                                      }
+                                  }
+                              }
+                              .padding(16)
+                              .background(Color(white: 0.07))
+                              .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(white: 0.16), lineWidth: 1))
+                              .cornerRadius(16)
+                          }
+                          .padding(.horizontal, 18)
+                          .padding(.top, 10)
+                          .padding(.bottom, 36)
+                      }
+                  }
+              }
+
+              private func minimalTextField(_ placeholder: String, text: Binding<String>) -> some View {
+                  TextField(placeholder, text: text)
+                      .font(.system(size: 14))
+                      .foregroundColor(.white)
+                      .padding(.horizontal, 12)
+                      .padding(.vertical, 11)
+                      .background(Color(white: 0.04))
+                      .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(white: 0.16), lineWidth: 1))
+                      .cornerRadius(10)
+              }
+
+              private func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+                  UIImpactFeedbackGenerator(style: style).impactOccurred()
+              }
+          }
+          EOF
+
+      - name: Build IPA
+        run: |
+          cd build_src
+          xcodegen generate
+          xcodebuild \
+            -project IslandSpoof.xcodeproj \
+            -scheme IslandSpoof \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/IslandSpoof.app Payload/
+          zip -r ../IslandSpoof.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IslandSpoof-IPA
+          path: IslandSpoof.ipa
